@@ -1,4 +1,5 @@
 import { getAgeGroup } from './results.analytics.age-group.util.js';
+import { isCerebroAvailable } from './results.cerebro.util.js';
 
 // Builds and fills the top-level (survey-wide) analytics structure.
 // Per-question demographic breakdowns live in
@@ -18,7 +19,12 @@ export const initializeAnalytics = (survey, results) => {
       totalUsers: uniqueUsers,
       responsesPerUser: uniqueUsers > 0 ? (results.length / uniqueUsers).toFixed(1) : '0',
       surveyTitle: survey.title,
-      aiEnabled: survey.aiEnabled,
+      // Effective availability of the cerebro ("Consultar IA") on this
+      // survey's results — true for every survey unless
+      // CEREBRO_REQUIRE_AI_SEAL=true. aiAdvisorSeal is the raw creation-time
+      // toggle, kept so the UI/billing can still tell them apart.
+      aiEnabled: isCerebroAvailable(survey),
+      aiAdvisorSeal: !!survey.aiEnabled,
       createdAt: survey.createdAt,
       expirationTime: survey.expirationTime,
       status: survey.status,

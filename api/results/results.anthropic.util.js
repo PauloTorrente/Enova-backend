@@ -12,20 +12,28 @@ export const isAIConfigured = () => Boolean(process.env.ANTHROPIC_API_KEY);
 // turn the failure case into their own HTTP response instead of this
 // helper doing it, since the right status/message differs per endpoint.
 export const callClaude = async ({ system, prompt, maxTokens = 300 }) => {
-  const response = await fetch(ANTHROPIC_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': process.env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-  });
+  let response;
+  try {
+    response = await fetch(ANTHROPIC_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': process.env.ANTHROPIC_API_KEY,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: maxTokens,
+        system,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+  } catch (networkError) {
+    // DNS/TLS/timeout — previously this threw out of callClaude and the
+    // caller answered a generic 500; now it's the same 502 as an API error.
+    console.error('[results.anthropic] Could not reach Anthropic API:', networkError.message);
+    return { ok: false, status: 502, message: 'Error al contactar el servicio de IA' };
+  }
 
   if (!response.ok) {
     const errBody = await response.text();
@@ -35,7 +43,9 @@ export const callClaude = async ({ system, prompt, maxTokens = 300 }) => {
 
   const data = await response.json();
   const text = data.content?.[0]?.text || '';
-  return { ok: true, text };
+  // usage/model/stopReason are only for the cerebro terminal trace
+  // (results.cerebro.util.js) — callers that don't care can ignore them.
+  return { ok: true, text, usage: data.usage, model: data.model, stopReason: data.stop_reason };
 };
 
 export const buildTranscript = (answers) =>

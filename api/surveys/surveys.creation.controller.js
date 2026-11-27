@@ -1,6 +1,7 @@
 import * as surveysService from './surveys.service.js';
 import * as paymentsService from '../payments/payments.service.js';
 import crypto from 'crypto';
+import { isCerebroAvailable } from '../results/results.cerebro.util.js';
 
 // Generates the respondent-facing access token. Generated here (rather
 // than left to the service's own fallback) so the controller can echo it
@@ -58,7 +59,8 @@ export const createSurvey = async (req, res) => {
       expirationTime: survey.expirationTime,
       status: survey.status,
       responseLimit: survey.responseLimit,
-      aiEnabled: survey.aiEnabled,
+      aiEnabled: isCerebroAvailable(survey),
+      aiAdvisorSeal: !!survey.aiEnabled,
       clientId: survey.clientId,
       createdAt: survey.createdAt,
       updatedAt: survey.updatedAt

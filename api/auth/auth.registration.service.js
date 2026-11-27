@@ -62,12 +62,32 @@ export const register = async ({
     consentDate: new Date(),
     consentVersion: consentVersion || 'v1',
     deleted: false,
-    isConfirmed: false,
+    // TEMPORARY (decided with the user 2026-11-27): Gmail is refusing SMTP
+    // connections from cloud/datacenter IPs (Render, and this sandbox too)
+    // — not an auth/code problem, confirmed by a successful OAuth2 token
+    // fetch that still can't open the SMTP connection itself. With
+    // isConfirmed: false this left every registration stuck: the account
+    // was created but login stays blocked until a confirmation email that
+    // never arrives, and the unconfirmed-user cleanup job deletes it 30
+    // minutes later — registration was 100% broken in production. Revert
+    // this the moment a real transactional email provider (SendGrid,
+    // Resend, Postmark, SES — anything other than direct Gmail SMTP) is in
+    // place; until then every new account is unverified by construction.
+    isConfirmed: true,
     createdAt: new Date(),
     confirmationToken,
   });
 
-  await sendConfirmationEmail(email, confirmationToken);
+  // Disabled outright, not just try/caught — every attempt was failing
+  // the same way (Gmail refusing the SMTP connection, see isConfirmed note
+  // above), so trying anyway on every single registration only adds a
+  // guaranteed-failed network round trip to the request for no benefit.
+  // Uncomment once a real transactional email provider is in place.
+  // try {
+  //   await sendConfirmationEmail(email, confirmationToken);
+  // } catch (error) {
+  //   console.error(`[auth.registration] Confirmation email failed for ${email}:`, error.message);
+  // }
 
   return newUser;
 };

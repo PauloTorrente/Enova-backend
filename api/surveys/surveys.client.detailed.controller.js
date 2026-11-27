@@ -1,6 +1,7 @@
 import Survey from './surveys.model.js';
 import Result from '../results/results.model.js';
 import { getClientSurveyStats } from './surveys.client.stats.controller.js';
+import { isCerebroAvailable } from '../results/results.cerebro.util.js';
 
 // See also surveys.client.stats.controller.js for the lighter-weight
 // summary-only version of this data.
@@ -89,7 +90,8 @@ const buildSurveyStats = async (survey) => {
       responseCount,
       respondentCount,
       clientId: survey.clientId,
-      aiEnabled: !!survey.aiEnabled,
+      aiEnabled: isCerebroAvailable(survey),
+      aiAdvisorSeal: !!survey.aiEnabled,
       isExpired: now > expirationTime,
       daysUntilExpiration: Math.ceil((expirationTime - now) / (1000 * 60 * 60 * 24)),
       responsePercentage: survey.responseLimit
@@ -108,7 +110,8 @@ const buildSurveyStats = async (survey) => {
       responseLimit: survey.responseLimit,
       responseCount: 0,
       clientId: survey.clientId,
-      aiEnabled: !!survey.aiEnabled,
+      aiEnabled: isCerebroAvailable(survey),
+      aiAdvisorSeal: !!survey.aiEnabled,
       error: 'Error loading statistics'
     };
   }

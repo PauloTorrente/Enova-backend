@@ -15,21 +15,30 @@ const PaymentTransaction = sequelize.define(
     direction: { type: DataTypes.STRING, allowNull: false }, // 'credit' | 'debit'
     amount: { type: DataTypes.FLOAT, allowNull: false },
     // 'VES' (Bolívares) for respondent_reward/basic_profile_completion —
-    // see config/paymentsConfig.js#CURRENCY. credit_topup rows (Conekta)
-    // always set 'MXN' explicitly regardless of this default — that's a
-    // real Mexican gateway, a separate currency from the techdemo ledger.
+    // see config/paymentsConfig.js#CURRENCY. credit_topup rows (Stripe)
+    // set whatever STRIPE_CURRENCY was at the time, a separate currency
+    // from the techdemo ledger — see config/stripeConfig.js.
     currency: { type: DataTypes.STRING, allowNull: false, defaultValue: 'VES' },
     userId: { type: DataTypes.INTEGER, allowNull: true, field: 'user_id' },
     clientId: { type: DataTypes.INTEGER, allowNull: true, field: 'client_id' },
     surveyId: { type: DataTypes.INTEGER, allowNull: true, field: 'survey_id' },
     // 'recorded' (techdemo, no real money involved) for respondent_reward /
     // survey_creation_fee. 'credit_topup' rows go 'pending' -> 'paid' (or
-    // 'failed') as Conekta's webhook confirms the real charge — see
-    // conekta.controller.js.
+    // 'failed' / 'expired') as Stripe's webhook confirms the real charge —
+    // see stripe.controller.js.
     status: { type: DataTypes.STRING, allowNull: false, defaultValue: 'recorded' },
-    // Conekta's order id, only set for kind: 'credit_topup' — how the
-    // webhook finds which row to reconcile when payment confirms.
+    // Conekta is gone (removed — see git history if you ever need the old
+    // conekta.controller.js/conekta.client.js). This column is kept, not
+    // dropped, only so historical rows from when Conekta was live stay
+    // readable; nothing writes to it anymore.
     conektaOrderId: { type: DataTypes.STRING, allowNull: true, field: 'conekta_order_id' },
+    // Stripe Checkout Session id (cs_...), only set for credit_topup rows
+    // paid through Stripe — how the Stripe webhook finds the row. Column is
+    // added by api/payments/migration-add-stripe-columns.js.
+    stripeSessionId: { type: DataTypes.STRING, allowNull: true, field: 'stripe_session_id' },
+    // Which gateway moved the money for a credit_topup: 'stripe' now;
+    // 'conekta' only appears on historical rows from before it was removed.
+    provider: { type: DataTypes.STRING, allowNull: true, field: 'provider' },
     createdAt: { type: DataTypes.DATE, defaultValue: DataTypes.NOW, field: 'created_at' },
   },
   {

@@ -33,6 +33,33 @@ const listAndCreate = (Model, { include } = {}) => ({
 export const cadenas = listAndCreate(PriceCadena);
 export const tiendas = listAndCreate(PriceTienda, { include: [{ model: PriceCadena, as: 'cadena' }] });
 export const categorias = listAndCreate(PriceCategoria);
+
+// producto_lider_id / producto_referencia_distribuidor_id can only ever
+// be set here, not on create: the producto they point to needs a
+// categoriaId that doesn't exist until the categoría itself does — a real
+// chicken-and-egg (found running the pipeline end-to-end: there was no
+// way at all to configure "prima vs. líder" for a categoría already
+// created through this API). tipoCategoria is editable here too, since
+// it's the same "configured later, not known at creation" kind of field.
+export const updateCategoria = async (req, res) => {
+  const { id } = req.params;
+  const { tipoCategoria, productoLiderId, productoReferenciaDistribuidorId } = req.body;
+  try {
+    const categoria = await PriceCategoria.findByPk(id);
+    if (!categoria) return res.status(404).json({ success: false, message: 'Categoría not found' });
+
+    const updates = {};
+    if (tipoCategoria !== undefined) updates.tipoCategoria = tipoCategoria;
+    if (productoLiderId !== undefined) updates.productoLiderId = productoLiderId;
+    if (productoReferenciaDistribuidorId !== undefined) updates.productoReferenciaDistribuidorId = productoReferenciaDistribuidorId;
+
+    await categoria.update(updates);
+    res.status(200).json({ success: true, data: categoria });
+  } catch (error) {
+    console.error(`[price] updateCategoria failed (id=${id}):`, error.message);
+    res.status(400).json({ success: false, message: 'Failed to update categoría', error: error.message });
+  }
+};
 export const productos = listAndCreate(PriceProducto, { include: [{ model: PriceCategoria, as: 'categoria' }] });
 export const capturas = listAndCreate(PriceCaptura, {
   include: [{ model: PriceTienda, as: 'tienda' }, { model: PriceCategoria, as: 'categoria' }],

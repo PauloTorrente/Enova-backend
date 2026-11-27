@@ -1,0 +1,1 @@
+CUando el usuario intente confirm,ar pero no termino algo (responder una pregunta, no llego al limite de caracteres, que automaticamente lo arrasta pqara el erro)

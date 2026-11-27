@@ -6,7 +6,10 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "cerebro:debug": "node scripts/cerebro-debug.js",
+    "test:stripe": "node scripts/stripe-flow.test.js",
+    "stripe:migrate": "node api/payments/migration-add-stripe-columns.js"
   },
   "keywords": [],
   "author": "",
@@ -33,6 +36,7 @@
     "pg-hstore": "^2.3.4",
     "sequelize": "^6.37.5",
     "sharp": "^0.35.4",
+    "stripe": "^23.1.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

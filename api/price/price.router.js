@@ -19,6 +19,7 @@ router.get('/tiendas/:id/catalogo', price.getTiendaCatalogo);
 
 router.get('/categorias', price.categorias.list);
 router.post('/categorias', price.categorias.create);
+router.put('/categorias/:id', price.updateCategoria);
 
 router.get('/productos', price.productos.list);
 router.post('/productos', price.productos.create);

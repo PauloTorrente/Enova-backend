@@ -14,6 +14,8 @@ import User from './api/users/users.model.js';
 import Survey from './api/surveys/surveys.model.js';
 import Client from './api/client/client.model.js';
 import Result from './api/results/results.model.js';
+import { printCerebroBootReport } from './api/results/results.cerebro.util.js';
+import { handleStripeWebhook } from './api/payments/stripe.controller.js';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -65,6 +67,11 @@ const corsOptions = {
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-CSRF-Token']
 };
 
+// Stripe webhook — MUST be registered before express.json(): Stripe signs
+// the exact raw bytes, and a body that's been parsed to JSON can never be
+// verified. express.raw() leaves req.body as a Buffer for this route only.
+app.post('/api/payments/stripe/webhook', express.raw({ type: 'application/json' }), handleStripeWebhook);
+
 // Apply middlewares
 app.use(express.json()); // Parse incoming JSON data
 app.use(cookieParser()); // Parse cookies (httpOnly access/refresh/csrf tokens)
@@ -110,6 +117,8 @@ sequelize.authenticate()
       console.log(`🚀 Server running on port ${PORT}`);
       console.log('🌐 Allowed origins:', allowedOrigins);
       console.log(`📊 Health check: http://localhost:${PORT}/health`);
+      // Visual check that the cerebro docs loaded (CEREBRO_DEBUG=1 or NODE_ENV=development).
+      printCerebroBootReport();
     });
   })
   .catch(err => {

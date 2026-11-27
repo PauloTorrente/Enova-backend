@@ -52,8 +52,8 @@ router.get('/client/survey/:surveyId/analytics', authenticateClientWithRole, res
 // table (own, or any as client_admin)
 router.get('/client/survey/:surveyId/export', authenticateClientWithRole, resultsController.exportSurveyResponses);
 
-// Route for a regular client to ask AI about their OWN survey's results —
-// only works if that survey has aiEnabled (the seal set in CreateSurvey);
+// Route for a regular client to ask AI (the cerebro) about their OWN survey's results —
+// available on every survey (aiEnabled seal only matters if CEREBRO_REQUIRE_AI_SEAL=true);
 // see results.client.ai-evaluation.controller.js's askAIAboutSurvey, which
 // already branches client vs client_admin access via verifyClientAccessWithPrivileges.
 router.post('/client/survey/:surveyId/ask-ai', authenticateClientWithRole, askAIAboutSurvey);
