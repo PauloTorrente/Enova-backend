@@ -4,11 +4,12 @@
 // scaffolding in api/payments/ has something concrete to compute with.
 // opina-cash pays respondents in Bolívares (VES) — Venezuela, not Mexico.
 // NOTE: this only relabels the respondent-reward ledger (PaymentTransaction
-// rows, opina-cash's wallet display). It does NOT touch the Conekta
-// client-topup integration (api/payments/conekta.*) — that's a real
-// Mexican payment gateway that only settles in MXN, a completely separate
-// flow (charging a client, not paying a respondent) that would need an
-// actual Venezuelan payment provider to really move money in VES.
+// rows, opina-cash's wallet display). It does NOT touch the Stripe
+// client-topup integration (api/payments/stripe.*, see config/stripeConfig.js)
+// — that's a completely separate flow (charging a client, not paying a
+// respondent) with its own currency (STRIPE_CURRENCY) that still needs to
+// be reconciled against VES before relying on it for real money (see
+// the currency-mismatch note in stripeConfig.js).
 export const CURRENCY = 'VES';
 
 // Paid to a respondent's wallet for completing one survey (unless the
