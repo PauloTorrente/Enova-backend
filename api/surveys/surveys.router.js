@@ -25,6 +25,7 @@ router.get('/active', authenticateAdmin, surveysController.getActiveSurveys);
 
 // User response routes (public and authenticated)
 router.get('/respond', authenticateUser, surveysController.getSurveyByAccessToken);
+router.get('/respond/status', authenticateUser, surveysController.getResponseStatus);
 router.post('/respond', authenticateUser, surveysController.respondToSurveyByToken);
 router.post('/respond-permissive', authenticateUser, surveysController.respondToSurveyPermissive);
 

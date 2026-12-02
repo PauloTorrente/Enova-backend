@@ -21,7 +21,8 @@ let stripeInstance = null;
 // the SDK at a local fake server (scripts/stripe-flow.test.js). Leave them
 // unset in every real environment.
 const sdkOptions = () => {
-  const opts = { appInfo: { name: 'enova-backend' }, maxNetworkRetries: 2 };
+  // timeout: a hung Stripe call fails in 20s instead of the SDK's 80s default.
+  const opts = { appInfo: { name: 'enova-backend' }, maxNetworkRetries: 2, timeout: 20_000 };
   if (process.env.STRIPE_API_HOST) {
     opts.host = process.env.STRIPE_API_HOST;
     opts.port = Number(process.env.STRIPE_API_PORT) || 443;

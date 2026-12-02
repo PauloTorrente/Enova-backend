@@ -30,9 +30,10 @@ export const awardPointsToUser = async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const currentScore = user.score || 0;
-    const newScore = currentScore + points;
-    await user.update({ score: newScore });
+    // Atomic increment — two evaluators scoring at once can't lose a point.
+    await User.increment('score', { by: points, where: { id: user.id } });
+    await user.reload();
+    const newScore = user.score;
 
     // Marks this respondent's answers to THIS survey as reviewed — lets
     // the survey list show "Evaluado" once every respondent has one of
@@ -47,7 +48,7 @@ export const awardPointsToUser = async (req, res) => {
         id: user.id,
         name: `${user.firstName} ${user.lastName}`,
         email: user.email,
-        previousScore: currentScore,
+        previousScore: newScore - points,
         newScore,
         totalChange: points
       },

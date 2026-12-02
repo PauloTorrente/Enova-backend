@@ -24,7 +24,12 @@ export const login = async (req, res) => {
     // frontend's own domain) and unreadable by that frontend's JS — same
     // issue as auth.session.controller.js. Ship the value in the body too
     // so the frontend can keep it in memory instead of reading a cookie.
-    res.json({ ...clientData, csrfToken });
+    // Tokens also in the body: Safari blocks these cross-site cookies, so
+    // a frontend can fall back to `Authorization: Bearer` (the backend
+    // already accepts it — see auth.cookies.util.js). Additive field; the
+    // existing frontend keeps working unchanged.
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ...clientData, csrfToken, accessToken: token, refreshToken });
   } catch (error) {
     console.error(`[client.session] login failed (email=${contactEmail}):`, error.message);
     res.status(401).json({ message: error.message });

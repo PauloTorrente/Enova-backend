@@ -2,7 +2,7 @@
 // its dedicated file so surveys.router.js has a single place to import
 // from. See each imported file for its specific responsibility.
 import { createSurvey, getActiveSurveys } from './surveys.creation.controller.js';
-import { respondToSurveyByToken, validateSurveyResponses } from './surveys.response.validation.controller.js';
+import { respondToSurveyByToken, validateSurveyResponses, getResponseStatus } from './surveys.response.validation.controller.js';
 import { deleteSurvey, getSurveyByAccessToken } from './surveys.management.controller.js';
 import { getClientSurveys } from './surveys.client.controller.js';
 import { getMySurveys, getClientSurveyStats } from './surveys.client.detailed.controller.js';
@@ -13,6 +13,7 @@ export {
   createSurvey,
   getActiveSurveys,
   respondToSurveyByToken,
+  getResponseStatus,
   validateSurveyResponses,
   deleteSurvey,
   getSurveyByAccessToken,
@@ -29,6 +30,7 @@ export default {
   createSurvey,
   getActiveSurveys,
   respondToSurveyByToken,
+  getResponseStatus,
   validateSurveyResponses,
   getClientSurveys,
   getMySurveys,

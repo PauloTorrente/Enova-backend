@@ -1,3 +1,4 @@
+import User from './users.model.js';
 import * as usersRepo from './users.repository.js';
 import crypto from 'crypto';
 import bcryptjs from 'bcryptjs';
@@ -44,10 +45,14 @@ export const updateUser = async (id, updatedData) => {
   return await usersRepo.update(id, updatedData);  // Update user details
 };
 
+// Atomic: a single `wallet_balance = wallet_balance + amount` in SQL, so two
+// concurrent credits can't overwrite each other (the old read-then-write
+// version lost one of them).
 export const updateWalletBalance = async (id, amount) => {
-  const user = await usersRepo.getById(id);
-  const newBalance = user.walletBalance + amount;
-  return await usersRepo.updateWalletBalance(id, newBalance);  
+  const by = Number(amount);
+  if (!Number.isFinite(by)) throw new Error('Invalid wallet amount');
+  await User.increment('walletBalance', { by, where: { id } });
+  return await User.findByPk(id);
 };
 
 export const getAllUsers = async (filters) => {

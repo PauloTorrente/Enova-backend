@@ -15,6 +15,11 @@ export const authenticateAdminOrClient = async (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    // Refresh tokens are only valid at /auth/refresh-token.
+    if (decoded?.type === 'refresh') {
+      return res.status(401).json({ message: 'Authentication failed' });
+    }
+
     if (!verifyCsrf(req, decoded)) {
       return res.status(403).json({ message: 'Invalid or missing CSRF token.' });
     }

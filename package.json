@@ -9,7 +9,8 @@
     "dev": "nodemon index.js",
     "cerebro:debug": "node scripts/cerebro-debug.js",
     "test:stripe": "node scripts/stripe-flow.test.js",
-    "stripe:migrate": "node api/payments/migration-add-stripe-columns.js"
+    "stripe:migrate": "node api/payments/migration-add-stripe-columns.js",
+    "test:auth": "node tests/auth-suite.mjs"
   },
   "keywords": [],
   "author": "",

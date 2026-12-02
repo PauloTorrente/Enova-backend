@@ -10,8 +10,23 @@ dotenv.config();
 const sequelize = new Sequelize(process.env.DATABASE_URL, {
   dialect: 'postgres', // Specify PostgreSQL as the database dialect
   logging: false, // Disable query logging (optional for cleaner logs)
+  // Bounded pool: fail a request after 30s instead of hanging forever when
+  // the DB is saturated, and drop idle connections the host may kill.
+  pool: { max: 10, min: 0, acquire: 30000, idle: 10000, evict: 10000 },
+  // Retry queries that hit transient network blips (Neon/hosted Postgres
+  // drops idle connections; the first query after that would 500).
+  retry: {
+    max: 3,
+    match: [
+      /ECONNRESET/, /ETIMEDOUT/, /EPIPE/, /ECONNREFUSED/,
+      /SequelizeConnectionError/, /SequelizeConnectionRefusedError/,
+      /SequelizeConnectionAcquireTimeoutError/, /Connection terminated unexpectedly/,
+    ],
+  },
   dialectOptions: {
-    ssl: {
+    keepAlive: true,
+    // DB_SSL=false only for a local Postgres without TLS (dev/tests).
+    ssl: process.env.DB_SSL === 'false' ? false : {
       require: true, // SSL is required for secure database connections
       rejectUnauthorized: false, // This is needed for some hosted databases like Neon
     },

@@ -23,7 +23,13 @@ export const sendOtp = async (userId) => {
   await user.update({ whatsappOtpCode: code, whatsappOtpExpires: expires });
   await deliverOtp(user.phone_number, code);
 
-  return { phoneNumber: user.phone_number, expiresInMinutes: OTP_TTL_MINUTES, devCode: process.env.NODE_ENV === 'production' ? undefined : code };
+  return {
+    phoneNumber: user.phone_number,
+    expiresInMinutes: OTP_TTL_MINUTES,
+    // Only in explicit development: the old `!== 'production'` check
+    // returned the code to every caller whenever NODE_ENV was unset/mistyped.
+    devCode: process.env.NODE_ENV === 'development' ? code : undefined,
+  };
 };
 
 export const verifyOtp = async (userId, code) => {
@@ -36,7 +42,9 @@ export const verifyOtp = async (userId, code) => {
   if (new Date() > new Date(user.whatsappOtpExpires)) {
     throw new Error('Verification code expired');
   }
-  if (String(code) !== user.whatsappOtpCode) {
+  const given = Buffer.from(String(code).trim());
+  const expected = Buffer.from(String(user.whatsappOtpCode));
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
     throw new Error('Incorrect verification code');
   }
 

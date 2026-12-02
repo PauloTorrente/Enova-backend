@@ -41,11 +41,9 @@ export const updateWalletBalance = async (id, newBalance) => {
   return await User.findByPk(id);
 };
 
+// Atomic increment (no lost updates when two scores land at once).
 export const updateScore = async (id, points) => {
-  const user = await User.findByPk(id);
-  if (!user) return null;
-  
-  const newScore = user.score + points;
-  await user.update({ score: newScore });
-  return user;
+  const [[, affected]] = await User.increment('score', { by: points, where: { id } });
+  if (!affected) return null;
+  return await User.findByPk(id);
 };

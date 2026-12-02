@@ -4,101 +4,102 @@ import { Op } from 'sequelize';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import transporter from '../../config/nodemailer.config.js';
 import User from '../users/users.model.js';
+import { isEmailConfigured } from '../../config/mailer.js';
+import { sendMailOrQueue } from '../../config/emailOutbox.js';
+import { AuthError } from './auth.errors.js';
+import { findUserByEmail, isValidPassword, normalizeEmail, PASSWORD_MIN } from './auth.policy.js';
 
-// Get the current file and directory path
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
+const FRONTEND_URL = () => (process.env.FRONTEND_URL || 'https://opinacash.com').replace(/\/+$/, '');
+
+// Same answer whether or not the email exists, so this endpoint can't be
+// used to find out who has an account.
+const GENERIC_OK = {
+  code: 'RESET_EMAIL_SENT',
+  message: 'If this email is registered, you will receive password reset instructions shortly.',
+};
+
 // Generates a reset token (1h expiry) and emails the user reset instructions.
-// Throws if the email isn't registered or the email fails to send.
 export const requestPasswordReset = async (email) => {
-  // Find user by email
-  const user = await User.findOne({ where: { email } });
-  if (!user) {
-    throw new Error('Email not found in our system');
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) {
+    throw new AuthError(400, 'EMAIL_REQUIRED', 'Email is required.');
   }
 
-  // Generate reset token with 1 hour expiration
-  const resetToken = crypto.randomBytes(20).toString('hex');
-  const resetExpires = new Date(Date.now() + 3600000); // 1 hour
+  // Fail fast and honestly when no provider can deliver mail, instead of
+  // hanging on a blocked SMTP port and then returning a vague 500.
+  if (!isEmailConfigured()) {
+    console.error('[password.service] Password reset requested but no email provider is configured (set RESEND_API_KEY or BREVO_API_KEY + MAIL_FROM).');
+    throw new AuthError(503, 'EMAIL_UNAVAILABLE', 'Password reset by email is temporarily unavailable. Please contact support.');
+  }
 
-  // Update user with reset token and expiration
+  const user = await findUserByEmail(normalizedEmail);
+  if (!user || user.deleted) {
+    console.warn(`[password.service] Reset requested for unknown email ${normalizedEmail}`);
+    return GENERIC_OK;
+  }
+
+  const resetToken = crypto.randomBytes(32).toString('hex');
   user.resetPasswordToken = resetToken;
-  user.resetPasswordExpires = resetExpires;
+  user.resetPasswordExpires = new Date(Date.now() + RESET_TOKEN_TTL_MS);
   await user.save();
 
-  // Load the password reset email template
+  const resetUrl = `${FRONTEND_URL()}/reset-password?token=${resetToken}`;
   const templatePath = path.join(__dirname, '../../assets/templates/passwordResetTemplate.html');
 
-  if (!fs.existsSync(templatePath)) {
-    if (process.env.NODE_ENV === 'development') {
-      console.error('Password reset template not found at:', templatePath);
-    }
-    throw new Error('Error loading the password reset template');
+  let html = `<p>Para restablecer tu contraseña, visita: <a href="${resetUrl}">${resetUrl}</a></p>`;
+  try {
+    html = fs.readFileSync(templatePath, 'utf-8').replace(/{{resetUrl}}/g, resetUrl);
+  } catch {
+    console.error('[password.service] Reset template missing, sending plain fallback.');
   }
-
-  // Read the email template file
-  let emailTemplate = fs.readFileSync(templatePath, 'utf-8');
-  
-  // Create the reset URL with the token
-  const resetUrl = `https://opinacash.com/reset-password?token=${resetToken}`;
-  
-  // Replace the placeholder in the email template
-  emailTemplate = emailTemplate.replace('{{resetUrl}}', resetUrl);
 
   try {
-    // Send password reset email
-    await transporter.sendMail({
-      from: process.env.EMAIL_USER,
-      to: email,
-      subject: 'Password Reset Request',
-      html: emailTemplate,
-      text: `Para restablecer tu contraseña, visita este enlace: ${resetUrl}`
-    });
-
-    if (process.env.NODE_ENV === 'development') {
-      console.log(`Password reset email sent to ${email}`);
-    }
-
-    return { message: 'Password reset instructions sent to your email' };
-  } catch (error) {
-    console.error(`[password.service] Failed to send password reset email to ${email}:`, error.message);
-    throw new Error('Failed to send password reset email');
+    // 3 providers now; if all are down the email waits in the outbox and is
+    // retried in the background (expires with the link, ~55 min).
+    await sendMailOrQueue({
+      to: user.email,
+      subject: 'Restablecer tu contraseña de OpinaCash',
+      html,
+      text: `Para restablecer tu contraseña, visita este enlace (válido por 1 hora): ${resetUrl}`,
+    }, { purpose: 'password_reset', ttlMs: RESET_TOKEN_TTL_MS - 5 * 60 * 1000 });
+  } catch {
+    throw new AuthError(503, 'EMAIL_UNAVAILABLE', 'We could not send the email right now. Please try again in a few minutes.');
   }
+
+  return GENERIC_OK;
 };
 
 // Validates the reset token (must be unexpired) and sets the new password.
-// Throws if the token is invalid/expired or the update fails.
 export const resetPassword = async (token, newPassword) => {
-  // Find user with valid, non-expired token
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new AuthError(400, 'INVALID_RESET_TOKEN', 'Invalid or expired password reset token');
+  }
+  if (!isValidPassword(newPassword)) {
+    throw new AuthError(400, 'WEAK_PASSWORD', `Password must be between ${PASSWORD_MIN} and 72 characters.`);
+  }
+
   const user = await User.findOne({
     where: {
-      resetPasswordToken: token,
-      resetPasswordExpires: { [Op.gt]: new Date() }
-    }
+      resetPasswordToken: token.trim(),
+      resetPasswordExpires: { [Op.gt]: new Date() },
+    },
   });
 
-  if (!user) {
-    throw new Error('Invalid or expired password reset token');
+  if (!user || user.deleted) {
+    throw new AuthError(400, 'INVALID_RESET_TOKEN', 'Invalid or expired password reset token');
   }
 
-  try {
-    // Hash new password and clear reset token fields
-    const hashedPassword = await bcryptjs.hash(newPassword, 10);
-    user.password = hashedPassword;
-    user.resetPasswordToken = null;
-    user.resetPasswordExpires = null;
-    await user.save();
+  user.password = await bcryptjs.hash(newPassword, 10);
+  user.resetPasswordToken = null;
+  user.resetPasswordExpires = null;
+  // Clicking a link sent to the inbox proves the user owns the email.
+  user.isConfirmed = true;
+  await user.save();
 
-    if (process.env.NODE_ENV === 'development') {
-      console.log(`Password reset successful for user ${user.email}`);
-    }
-
-    return { message: 'Haz cambiado tu contraseña' };
-  } catch (error) {
-    console.error(`[password.service] Failed to reset password for user ${user.id}:`, error.message);
-    throw new Error('Failed to reset password');
-  }
+  return { code: 'PASSWORD_RESET_OK', message: 'Has cambiado tu contraseña' };
 };

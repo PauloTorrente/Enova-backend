@@ -1,3 +1,4 @@
+import Survey from '../surveys/surveys.model.js';
 import * as resultsService from './results.service.js';
 import { validationResult } from 'express-validator';
 import { exportResponsesToExcel } from './exportResponsesToExcel.js';
@@ -12,7 +13,19 @@ export const saveResponse = async (req, res) => {
       return res.status(400).json({ errors: errors.array() });
     }
 
-    const { surveyId, userId, questionId, answer } = req.body;
+    // Identity ALWAYS comes from the session, never the body — before, any
+    // logged-in user could write answers as any other userId.
+    const userId = req.user?.userId;
+    const { surveyId, questionId, answer } = req.body;
+    if (req.body.userId !== undefined && Number(req.body.userId) !== Number(userId)) {
+      return res.status(403).json({ code: 'FORBIDDEN', message: 'You can only submit your own responses.' });
+    }
+    const survey = await Survey.findByPk(surveyId);
+    if (!survey) return res.status(404).json({ code: 'SURVEY_NOT_FOUND', message: 'Survey not found' });
+    if (survey.status !== 'active' || (survey.expirationTime && new Date(survey.expirationTime) < new Date())) {
+      return res.status(410).json({ code: 'SURVEY_CLOSED', message: 'This survey is no longer accepting responses.' });
+    }
+
     const result = await resultsService.saveResponse(
       surveyId,
       userId,

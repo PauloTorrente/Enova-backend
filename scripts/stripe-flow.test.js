@@ -68,9 +68,12 @@ const fakeStripe = http.createServer((req, res) => {
 // ─── Helpers ────────────────────────────────────────────────────────────
 const base = `http://localhost:${APP_PORT}`;
 const tokenFor = (clientId) => jwt.sign({ role: 'client', clientId, csrf: 'csrf-ok' }, JWT_SECRET);
-const api = async (method, url, { clientId, body, csrf = true } = {}) => {
+// viaCookie: authenticate with the accessToken cookie (CSRF applies) instead
+// of a Bearer header (CSRF-exempt — a browser never attaches it on its own).
+const api = async (method, url, { clientId, body, csrf = true, viaCookie = false } = {}) => {
   const headers = { 'Content-Type': 'application/json' };
-  if (clientId) headers.Authorization = `Bearer ${tokenFor(clientId)}`;
+  if (clientId && viaCookie) headers.Cookie = `accessToken=${tokenFor(clientId)}`;
+  else if (clientId) headers.Authorization = `Bearer ${tokenFor(clientId)}`;
   if (csrf) headers['X-CSRF-Token'] = 'csrf-ok';
   const r = await fetch(base + url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, json: await r.json().catch(() => null) };
@@ -151,7 +154,7 @@ await step('migration adds columns and tags old Conekta rows', async () => {
 
 await step('rejects unauthenticated / missing CSRF / bad amounts', async () => {
   assert.equal((await api('POST', '/api/payments/client/topup/stripe', { body: { amount: 500 } })).status, 401);
-  assert.equal((await api('POST', '/api/payments/client/topup/stripe', { clientId: clientA.id, body: { amount: 500 }, csrf: false })).status, 403);
+  assert.equal((await api('POST', '/api/payments/client/topup/stripe', { clientId: clientA.id, body: { amount: 500 }, csrf: false, viaCookie: true })).status, 403);
   assert.equal((await api('POST', '/api/payments/client/topup/stripe', { clientId: clientA.id, body: { amount: 5 } })).status, 400); // < 10 MXN
   assert.equal((await api('POST', '/api/payments/client/topup/stripe', { clientId: clientA.id, body: { amount: 'abc' } })).status, 400);
   assert.equal((await api('POST', '/api/payments/client/topup/stripe', { clientId: clientA.id, body: { amount: 10_000_000 } })).status, 400);

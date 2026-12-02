@@ -1,5 +1,7 @@
+import { Op } from 'sequelize';
+import { sequelize } from '../../config/database.js';
 import PaymentTransaction from './payments.model.js';
-import * as usersService from '../users/users.service.js';
+import User from '../users/users.model.js';
 import Client from '../client/client.model.js';
 import {
   CURRENCY,
@@ -28,99 +30,112 @@ export const isFiltroPreliminarComplete = (user) => (
   user.hasChildren !== null && user.hasChildren !== undefined
 );
 
-// Credits the respondent's existing wallet (User.walletBalance, already
-// used elsewhere for cash-out) and leaves an audit row. Techdemo: no real
-// payment gateway moves this money anywhere yet — it just accumulates in
-// the DB. Called right after a survey response is saved successfully
-// (see surveys.response.validation.controller.js); failures here are
-// logged and swallowed by the caller so a payment hiccup never blocks the
-// respondent's actual submission.
-export const payRespondentForSurvey = async ({ userId, survey }) => {
-  const amount = survey.rewardPerResponse ?? DEFAULT_RESPONDENT_REWARD;
+// ─────────────────────────────────────────────────────────────────────────────
+// Money rules (all functions below):
+//   • Balances change with a single atomic SQL increment/decrement — never
+//     read-modify-write, which loses money when two updates overlap.
+//   • The balance change and its ledger row (PaymentTransaction) are written
+//     in the same DB transaction: either both exist or neither does.
+//   • One-time rewards claim their "paid" flag with a conditional UPDATE
+//     (WHERE flag = false) inside that transaction, so two concurrent
+//     requests can never both pay.
+// Every function accepts an optional outer `transaction` so callers can
+// make the payment part of a bigger atomic unit (see surveys.completion).
+// ─────────────────────────────────────────────────────────────────────────────
 
-  await usersService.updateWalletBalance(userId, amount);
-  await PaymentTransaction.create({
-    kind: 'respondent_reward',
-    direction: 'credit',
-    amount,
-    currency: CURRENCY,
-    userId,
-    surveyId: survey.id,
+const inTx = (transaction, fn) =>
+  transaction ? fn(transaction) : sequelize.transaction((t) => fn(t));
+
+const safeAmount = (value, fallback) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+// Pays the respondent for one completed survey: wallet + ledger, atomically.
+export const payRespondentForSurvey = async ({ userId, survey, transaction }) => {
+  const amount = safeAmount(survey.rewardPerResponse, DEFAULT_RESPONDENT_REWARD);
+  if (amount === 0) return 0;
+
+  return inTx(transaction, async (t) => {
+    const [[, affected]] = await User.increment('walletBalance', { by: amount, where: { id: userId }, transaction: t });
+    if (!affected) throw new Error(`User ${userId} not found while paying survey ${survey.id}`);
+    await PaymentTransaction.create({
+      kind: 'respondent_reward',
+      direction: 'credit',
+      amount,
+      currency: CURRENCY,
+      userId,
+      surveyId: survey.id,
+    }, { transaction: t });
+    return amount;
   });
-
-  return amount;
 };
 
 // Charges the client's credit balance for publishing a survey. Techdemo
-// behavior: pure bookkeeping — creditBalance can go negative, and survey
-// creation is never blocked on it (no payment method is on file to
-// actually decline). See the Thunder Client guide for what real
-// enforcement would need.
-export const chargeClientForSurveyCreation = async ({ clientId, survey }) => {
+// behavior: creditBalance can go negative and creation is never blocked.
+export const chargeClientForSurveyCreation = async ({ clientId, survey, transaction }) => {
   const amount = DEFAULT_SURVEY_CREATION_FEE + (survey.aiEnabled ? AI_ADVISOR_SURCHARGE : 0);
 
-  const client = await Client.findByPk(clientId);
-  if (client) {
-    await client.update({ creditBalance: (client.creditBalance || 0) - amount });
+  return inTx(transaction, async (t) => {
+    await Client.decrement('creditBalance', { by: amount, where: { id: clientId }, transaction: t });
+    await PaymentTransaction.create({
+      kind: 'survey_creation_fee',
+      direction: 'debit',
+      amount,
+      currency: CURRENCY,
+      clientId,
+      surveyId: survey.id,
+    }, { transaction: t });
+    return amount;
+  });
+};
+
+// Shared one-time-reward engine: claims the flag atomically, then credits.
+const payOneTimeReward = async ({ user, flagField, isComplete, amount, kind }) => {
+  if (user[flagField] || !isComplete(user)) return 0;
+
+  const paid = await sequelize.transaction(async (t) => {
+    const [claimed] = await User.update(
+      { [flagField]: true },
+      { where: { id: user.id, [flagField]: { [Op.not]: true } }, transaction: t }
+    );
+    if (claimed === 0) return 0; // another request already paid it
+    await User.increment('walletBalance', { by: amount, where: { id: user.id }, transaction: t });
+    await PaymentTransaction.create({
+      kind, direction: 'credit', amount, currency: CURRENCY, userId: user.id,
+    }, { transaction: t });
+    return amount;
+  });
+
+  if (paid) {
+    // Mirror the claimed flag on the caller's instance (so a second call in
+    // the same request is a no-op). walletBalance is NOT touched here: the
+    // caller adds the returned amount itself (users.profile.controller).
+    if (typeof user.setDataValue === 'function') user.setDataValue(flagField, true);
+    else user[flagField] = true;
   }
-
-  await PaymentTransaction.create({
-    kind: 'survey_creation_fee',
-    direction: 'debit',
-    amount,
-    currency: CURRENCY,
-    clientId,
-    surveyId: survey.id,
-  });
-
-  return amount;
+  return paid;
 };
 
-// "Completa tu registro y vas a ganar X" — a one-time reward the instant
-// a respondent's basic profile (phone + gender) becomes complete, guarded
-// by User.basicProfileRewardPaid so it can never pay twice (e.g. if they
-// edit their profile again afterwards). Takes the already-loaded `user`
-// instance (the caller just updated it) rather than re-fetching by id.
-// Returns the amount awarded, or 0 if this user already got it / isn't
-// eligible yet — callers that display walletBalance right after this can
-// just add the returned amount rather than re-fetching the user.
-export const payBasicProfileCompletionReward = async (user) => {
-  if (user.basicProfileRewardPaid || !isBasicProfileComplete(user)) return 0;
+// "Completa tu registro y vas a ganar X" — one-time, when phone + gender
+// become complete. Guarded by User.basicProfileRewardPaid.
+export const payBasicProfileCompletionReward = (user) => payOneTimeReward({
+  user,
+  flagField: 'basicProfileRewardPaid',
+  isComplete: isBasicProfileComplete,
+  amount: BASIC_PROFILE_COMPLETION_REWARD,
+  kind: 'basic_profile_completion',
+});
 
-  const amount = BASIC_PROFILE_COMPLETION_REWARD;
-  await usersService.updateWalletBalance(user.id, amount);
-  await user.update({ basicProfileRewardPaid: true });
-  await PaymentTransaction.create({
-    kind: 'basic_profile_completion',
-    direction: 'credit',
-    amount,
-    currency: CURRENCY,
-    userId: user.id,
-  });
-
-  return amount;
-};
-
-// The second half of "completa tu registro y vas a ganar X": once the
-// basic profile reward has fired, opina-cash sends the respondent straight
-// into the Filtro Preliminar step, which pays this second one-time reward
-// on completion — guarded by User.filtroPreliminarRewardPaid the same way.
-export const payFiltroPreliminarCompletionReward = async (user) => {
-  if (user.filtroPreliminarRewardPaid || !isFiltroPreliminarComplete(user)) return 0;
-
-  const amount = FILTRO_PRELIMINAR_COMPLETION_REWARD;
-  await usersService.updateWalletBalance(user.id, amount);
-  await user.update({ filtroPreliminarRewardPaid: true });
-  await PaymentTransaction.create({
-    kind: 'filtro_preliminar_completion',
-    direction: 'credit',
-    amount,
-    currency: CURRENCY,
-    userId: user.id,
-  });
-
-  return amount;
-};
+// Second one-time reward, when the Filtro Preliminar is complete.
+// Guarded by User.filtroPreliminarRewardPaid.
+export const payFiltroPreliminarCompletionReward = (user) => payOneTimeReward({
+  user,
+  flagField: 'filtroPreliminarRewardPaid',
+  isComplete: isFiltroPreliminarComplete,
+  amount: FILTRO_PRELIMINAR_COMPLETION_REWARD,
+  kind: 'filtro_preliminar_completion',
+});
 
 export const getRespondentTransactions = (userId) =>
   PaymentTransaction.findAll({ where: { userId }, order: [['createdAt', 'DESC']] });

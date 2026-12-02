@@ -6,6 +6,7 @@ import {
 import { authenticateUser, authenticateAdmin, authenticateClient } from '../../middlewares/auth.middleware.js';
 import { getUserRanking } from './users.ranking.controller.js';
 import User from './users.model.js';
+import { sanitizeUser } from './users.sanitize.util.js';
 
 const router = express.Router();
 
@@ -18,13 +19,8 @@ router.get('/me', authenticateUser, async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const json = user.toJSON();
-
-    // Strip sensitive/internal fields before returning.
-    delete json.password;
-    delete json.confirmationToken;
-    delete json.resetPasswordToken;
-    delete json.resetPasswordExpires;
+    // Strip credentials/secrets (incl. the WhatsApp OTP) before returning.
+    const json = sanitizeUser(user);
 
     json.hasphone_number = !!json.phone_number;
     json.score = json.score || 0;
@@ -32,7 +28,7 @@ router.get('/me', authenticateUser, async (req, res) => {
     return res.status(200).json(json);
   } catch (error) {
     console.error(`[users.router] GET /me failed (userId=${req.user?.userId}):`, error.message);
-    return res.status(500).json({ message: 'Internal server error', error: error.message });
+    return res.status(500).json({ message: 'Internal server error' });
   }
 });
 
@@ -59,7 +55,15 @@ router.delete('/:id', authenticateAdmin, deleteUser);
 router.get('/confirm/:token', confirmUser);
 
 // Get wallet balance for a specific user.
-router.get('/:id/wallet', getWalletBalance);
+// Was completely unauthenticated — anyone could read any user's balance by
+// iterating ids. Now: the user themself or an admin.
+router.get('/:id/wallet', authenticateUser, (req, res, next) => {
+  const isSelf = Number(req.user?.userId) === Number(req.params.id);
+  if (!isSelf && req.user?.role?.toLowerCase() !== 'admin') {
+    return res.status(403).json({ message: 'Forbidden' });
+  }
+  next();
+}, getWalletBalance);
 
 // Update a user's loyalty score (admin only).
 router.patch('/:id/score', authenticateAdmin, updateUserScore);

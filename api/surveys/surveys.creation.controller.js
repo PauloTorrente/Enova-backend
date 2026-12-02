@@ -11,9 +11,55 @@ const generateSurveyToken = () => {
 };
 
 // Create a new survey (accessible to both admin and clients)
+// Only these fields can come from the request. Everything else (id,
+// accessToken, timestamps, ...) is server-controlled. Before, the whole body
+// was saved as-is: a company could set any rewardPerResponse (negative, or
+// huge and paid out to a colluding respondent) or mark its survey as the
+// platform-wide 'surgical_profiling' survey every respondent is sent to.
+const CREATABLE_FIELDS = ['title', 'description', 'questions', 'expirationTime', 'status', 'responseLimit', 'rewardPerResponse', 'aiEnabled'];
+const ADMIN_ONLY_FIELDS = ['surveyType'];
+
+const pickSurveyFields = (body, isAdmin) => {
+  const data = {};
+  for (const key of [...CREATABLE_FIELDS, ...(isAdmin ? ADMIN_ONLY_FIELDS : [])]) {
+    if (body?.[key] !== undefined) data[key] = body[key];
+  }
+  return data;
+};
+
+const validateSurveyData = (data) => {
+  if (data.rewardPerResponse !== undefined && data.rewardPerResponse !== null) {
+    const r = Number(data.rewardPerResponse);
+    const max = Number(process.env.MAX_REWARD_PER_RESPONSE) || 10_000;
+    if (!Number.isFinite(r) || r < 0 || r > max) {
+      return `rewardPerResponse must be a number between 0 and ${max}`;
+    }
+    data.rewardPerResponse = r;
+  }
+  if (data.responseLimit !== undefined && data.responseLimit !== null) {
+    const l = Number(data.responseLimit);
+    if (!Number.isInteger(l) || l < 1) return 'responseLimit must be a positive whole number';
+    data.responseLimit = l;
+  }
+  if (data.expirationTime !== undefined && Number.isNaN(new Date(data.expirationTime).getTime())) {
+    return 'expirationTime must be a valid date';
+  }
+  if (data.status !== undefined && !['active', 'expired'].includes(data.status)) {
+    return 'status is not valid';
+  }
+  if (typeof data.title !== 'string' || !data.title.trim() || data.title.length > 500) {
+    return 'Title is required (max 500 characters)';
+  }
+  if (data.questions.length === 0 || data.questions.length > 500) {
+    return 'A survey needs between 1 and 500 questions';
+  }
+  return null;
+};
+
 export const createSurvey = async (req, res) => {
   try {
-    const surveyData = req.body;
+    const isAdmin = !req.client?.id && req.user?.role === 'admin';
+    const surveyData = pickSurveyFields(req.body, isAdmin);
 
     // Auto-assign client ID if request comes from authenticated client
     if (req.client?.id) {
@@ -29,6 +75,9 @@ export const createSurvey = async (req, res) => {
         message: 'Title and questions array are required'
       });
     }
+
+    const invalid = validateSurveyData(surveyData);
+    if (invalid) return res.status(400).json({ message: invalid });
 
     const accessToken = generateSurveyToken();
     surveyData.accessToken = accessToken;

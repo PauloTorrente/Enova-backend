@@ -6,5 +6,5 @@
 //   - auth.session.service.js      -> login + refreshToken
 // (password reset lives in the separate password.service.js, which was
 // already its own file before this reorganization).
-export { register } from './auth.registration.service.js';
+export { register, resendConfirmation } from './auth.registration.service.js';
 export { login, refreshToken } from './auth.session.service.js';

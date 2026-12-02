@@ -5,6 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import transporter from '../../config/nodemailer.config.js';
 import Client from './client.model.js';
+import { isEmailConfirmationRequired } from '../auth/auth.policy.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,7 +37,24 @@ export const registerClient = async (clientData) => {
       isConfirmed: false
     });
 
-    await sendConfirmationEmail(contactEmail, confirmationToken);
+    // Same policy as respondent signup (api/auth/auth.policy.js): only
+    // require confirmation when an email can actually be delivered. Before,
+    // a failed email threw AFTER the row was created — the company got an
+    // error, could never log in (unconfirmed) and couldn't re-register
+    // ("Email already registered").
+    let requiresConfirmation = false;
+    if (isEmailConfirmationRequired()) {
+      try {
+        await sendConfirmationEmail(contactEmail, confirmationToken);
+        requiresConfirmation = true;
+      } catch (emailError) {
+        console.error(`[client.registration] confirmation email failed for ${contactEmail} — auto-confirming:`, emailError.message);
+      }
+    }
+    if (!requiresConfirmation) {
+      await newClient.update({ isConfirmed: true });
+    }
+    newClient.requiresConfirmation = requiresConfirmation;
 
     return newClient;
   } catch (error) {

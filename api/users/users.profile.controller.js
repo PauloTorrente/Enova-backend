@@ -1,5 +1,6 @@
 import * as usersService from './users.service.js';
 import * as paymentsService from '../payments/payments.service.js';
+import { sanitizeUser } from './users.sanitize.util.js';
 
 // Fields a profile update is allowed to touch — shared by updateUser
 // (admin/self editing another profile by ID) and updateCurrentUser
@@ -31,15 +32,11 @@ export const getUserById = async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    if (requester.role !== 'admin') {
-      const { password, confirmationToken, resetPasswordToken, ...publicData } = user.toJSON();
-      return res.json(publicData);
-    }
-
-    res.json(user);
+    // Admins get every profile field, but never credentials/secrets.
+    res.json(sanitizeUser(user));
   } catch (error) {
     console.error(`[users.profile] getUserById failed (id=${id}):`, error.message);
-    res.status(500).json({ message: 'Error fetching user', error: error.message });
+    res.status(500).json({ message: 'Error fetching user' });
   }
 };
 
@@ -55,10 +52,10 @@ export const updateUser = async (req, res) => {
   try {
     const updatedUser = await usersService.updateUser(id, pickEditableFields(req.body));
     if (!updatedUser) return res.status(404).json({ message: 'User not found' });
-    res.json(updatedUser);
+    res.json(sanitizeUser(updatedUser));
   } catch (error) {
     console.error(`[users.profile] updateUser failed (id=${id}):`, error.message);
-    res.status(500).json({ message: 'Error updating user', error: error.message });
+    res.status(500).json({ message: 'Error updating user' });
   }
 };
 
@@ -66,6 +63,21 @@ export const updateUser = async (req, res) => {
 export const updateCurrentUser = async (req, res) => {
   const userId = req.user.userId;
   const updatedData = pickEditableFields(req.body);
+
+  // Server-side guard for the phone (WhatsApp surveys depend on it): must be
+  // E.164 — "+" then 8–15 digits, no leading 0 after the "+". Catches what a
+  // broken/old client might send (e.g. "+04121234567" from a local number
+  // typed without a country). Empty clears it.
+  if (Object.prototype.hasOwnProperty.call(updatedData, 'phone_number')) {
+    const raw = updatedData.phone_number;
+    if (raw === null || raw === '') {
+      updatedData.phone_number = null;
+    } else if (typeof raw !== 'string' || !/^\+[1-9]\d{7,14}$/.test(raw.replace(/[\s()-]/g, ''))) {
+      return res.status(400).json({ code: 'INVALID_PHONE', message: 'Invalid phone number. Include the country code, e.g. +58 412 1234567.' });
+    } else {
+      updatedData.phone_number = raw.replace(/[\s()-]/g, '');
+    }
+  }
 
   if ('phone_number' in updatedData) {
     updatedData.phone_number = updatedData.phone_number
@@ -101,7 +113,7 @@ export const updateCurrentUser = async (req, res) => {
 
     const rewardJustPaid = basicRewardJustPaid + filtroPreliminarRewardJustPaid;
 
-    const { password, confirmationToken, phone_number, ...safeUser } = updatedUser.toJSON();
+    const { phone_number, ...safeUser } = sanitizeUser(updatedUser);
     safeUser.hasphone_number = !!phone_number;
     safeUser.walletBalance = (updatedUser.walletBalance || 0) + rewardJustPaid;
     if (basicRewardJustPaid) safeUser.basicProfileRewardJustPaid = basicRewardJustPaid;

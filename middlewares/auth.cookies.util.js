@@ -49,10 +49,32 @@ export const clearAuthCookies = (res, { refreshPath = '/' } = {}) => {
 
 // Reads the access token from its httpOnly cookie first, falling back to
 // an Authorization header for non-browser callers (server-to-server, tests).
-export const extractToken = (req) =>
-  req.cookies?.accessToken || req.header('Authorization')?.replace('Bearer ', '') || null;
+//
+// The header fallback is also what keeps Safari/iOS working: Safari blocks
+// all third-party cookies, so on opinacash.com -> onrender.com the cookies
+// never arrive and the frontend sends the token as a Bearer header instead.
+const readBearer = (req) => {
+  const raw = req.header('Authorization');
+  if (typeof raw !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(raw.trim());
+  const value = match?.[1]?.trim();
+  // Old frontends sometimes send "Bearer null"/"Bearer undefined".
+  if (!value || value === 'null' || value === 'undefined') return null;
+  return value;
+};
 
-export const extractRefreshToken = (req) => req.cookies?.refreshToken || req.body?.refreshToken || null;
+export const extractToken = (req) => req.cookies?.accessToken || readBearer(req) || null;
+
+// True when the token being used came from the Authorization header rather
+// than a cookie (cookie always wins in extractToken above).
+const tokenCameFromHeader = (req) => !req.cookies?.accessToken && Boolean(readBearer(req));
+
+export const extractRefreshToken = (req) => {
+  const fromCookie = req.cookies?.refreshToken;
+  if (fromCookie) return fromCookie;
+  const fromBody = req.body?.refreshToken;
+  return typeof fromBody === 'string' && fromBody.trim() ? fromBody.trim() : null;
+};
 
 // SameSite=None means these cookies ARE sent on cross-site requests, so
 // (unlike a same-site app) we can't lean on SameSite to block CSRF. Instead
@@ -62,8 +84,13 @@ export const extractRefreshToken = (req) => req.cookies?.refreshToken || req.bod
 // can trigger the cross-site request but can't read the csrfToken cookie
 // (different origin), so it can't produce a matching header.
 // Safe methods (GET/HEAD/OPTIONS) can't mutate state, so they're exempt.
+//
+// Bearer-header auth is exempt: a browser never attaches an Authorization
+// header on its own, so a forged cross-site request can't carry one — CSRF
+// only exists for credentials the browser sends automatically (cookies).
 export const verifyCsrf = (req, decoded) => {
   if (SAFE_METHODS.has(req.method)) return true;
+  if (tokenCameFromHeader(req)) return true;
   const headerToken = req.header('X-CSRF-Token');
   return Boolean(headerToken) && Boolean(decoded?.csrf) && headerToken === decoded.csrf;
 };

@@ -14,6 +14,12 @@ export const authenticateUser = (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    // A refresh token must only ever be exchanged at /auth/refresh-token,
+    // never accepted as an access token.
+    if (decoded?.type === 'refresh') {
+      return res.status(401).json({ message: 'Invalid token' });
+    }
+
     if (!verifyCsrf(req, decoded)) {
       return res.status(403).json({ message: 'Invalid or missing CSRF token.' });
     }

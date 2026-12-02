@@ -27,6 +27,8 @@ export const callClaude = async ({ system, prompt, maxTokens = 300 }) => {
         system,
         messages: [{ role: 'user', content: prompt }],
       }),
+      // Never let a slow AI call hold the request (and the client) forever.
+      signal: AbortSignal.timeout(45_000),
     });
   } catch (networkError) {
     // DNS/TLS/timeout — previously this threw out of callClaude and the
@@ -41,8 +43,14 @@ export const callClaude = async ({ system, prompt, maxTokens = 300 }) => {
     return { ok: false, status: 502, message: 'Error al contactar el servicio de IA' };
   }
 
-  const data = await response.json();
-  const text = data.content?.[0]?.text || '';
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    console.error('[results.anthropic] Anthropic API returned non-JSON body');
+    return { ok: false, status: 502, message: 'Error al contactar el servicio de IA' };
+  }
+  const text = data?.content?.[0]?.text || '';
   // usage/model/stopReason are only for the cerebro terminal trace
   // (results.cerebro.util.js) — callers that don't care can ignore them.
   return { ok: true, text, usage: data.usage, model: data.model, stopReason: data.stop_reason };
